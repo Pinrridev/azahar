@@ -36,6 +36,9 @@ layout (binding = 1, std140) uniform vs_data {
     bool enable_clip1;
     bool flip_viewport;
     vec4 clip_coef;
+    bool fast_depth;
+    float vs_depth_scale;
+    float vs_depth_offset;
 )"
 #ifdef ENABLE_FREECAM
 R"(    mat4 freecam_matrix;
@@ -43,6 +46,13 @@ R"(    mat4 freecam_matrix;
 )"
 #endif
 R"(};
+
+// With fast_depth the PICA depth mapping (z/w * scale + offset) is done here, so the rasterizer
+// produces the final depth and the fragment shader does not need to write gl_FragDepth.
+// The mapping is linear in z/w, so doing it per vertex is exact.
+float PicaClipZ(vec4 v) {
+    return fast_depth ? 2.0 * (v.z * vs_depth_scale + vs_depth_offset * v.w) - v.w : -v.z;
+}
 
 const vec2 EPSILON_Z = vec2(0.000001f, -1.00001f);
 
@@ -72,10 +82,10 @@ vec4 ApplyFreeCam(vec4 clip_pos) {
 
 #ifdef ENABLE_FREECAM
 constexpr std::string_view PositionOutput =
-    "    gl_Position = ApplyFreeCam(vec4(vtx_pos.x, vtx_pos.y, -vtx_pos.z, vtx_pos.w));\n";
+    "    gl_Position = ApplyFreeCam(vec4(vtx_pos.x, vtx_pos.y, PicaClipZ(vtx_pos), vtx_pos.w));\n";
 #else
 constexpr std::string_view PositionOutput =
-    "    gl_Position = vec4(vtx_pos.x, vtx_pos.y, -vtx_pos.z, vtx_pos.w);\n";
+    "    gl_Position = vec4(vtx_pos.x, vtx_pos.y, PicaClipZ(vtx_pos), vtx_pos.w);\n";
 #endif
 
 static std::string GetVertexInterfaceDeclaration(bool is_output, bool use_clip_planes,

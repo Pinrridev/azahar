@@ -2,6 +2,8 @@
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
+#include <algorithm>
+#include <cmath>
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/frontend/emu_window.h"
@@ -18,16 +20,39 @@ RendererBase::RendererBase(Core::System& system_, Frontend::EmuWindow& window,
 
 RendererBase::~RendererBase() = default;
 
+// Values of 100 and above are fractional scales in hundredths (e.g. 150 = 1.5x).
+// Only quarter steps are allowed so that 8x8 tile boundaries stay on whole pixels.
+static float DecodeScaleFactor(u32 factor) {
+    if (factor >= 100) {
+        return std::max(1.0f, std::round(factor / 25.0f) / 4.0f);
+    }
+    return static_cast<float>(std::max(factor, 1u));
+}
+
 u32 RendererBase::GetResolutionScaleFactor() {
+    return static_cast<u32>(std::ceil(GetResolutionScale()));
+}
+
+float RendererBase::GetResolutionScale() {
     const auto graphics_api = Settings::GetWorkingGraphicsAPI();
     if (graphics_api == Settings::GraphicsAPI::Software) {
         // Software renderer always render at native resolution
-        return 1;
+        return 1.0f;
     }
 
     const u32 scale_factor = Settings::values.resolution_factor.GetValue();
-    return scale_factor != 0 ? scale_factor
-                             : render_window.GetFramebufferLayout().GetScalingRatio();
+    if (scale_factor == 0) {
+        return static_cast<float>(render_window.GetFramebufferLayout().GetScalingRatio());
+    }
+    return DecodeScaleFactor(scale_factor);
+}
+
+float RendererBase::GetBottomResolutionScale() {
+    const u32 bottom = Settings::values.bottom_resolution_factor.GetValue();
+    if (bottom == 0 || Settings::GetWorkingGraphicsAPI() == Settings::GraphicsAPI::Software) {
+        return GetResolutionScale();
+    }
+    return DecodeScaleFactor(bottom);
 }
 
 u8 RendererBase::GetSampleCount() const {

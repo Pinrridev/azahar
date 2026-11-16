@@ -986,7 +986,7 @@ void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
             .src_level = upload.texture_level,
             .dst_level = upload.texture_level,
             .src_rect = upload.texture_rect,
-            .dst_rect = upload.texture_rect * res_scale,
+            .dst_rect = upload.texture_rect.ScaleRound(res_scale),
         };
         if ((type != SurfaceType::Color && type != SurfaceType::Texture) ||
             !runtime.blit_helper.Filter(*this, blit)) {
@@ -1086,7 +1086,7 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
         const VideoCore::TextureBlit blit = {
             .src_level = download.texture_level,
             .dst_level = download.texture_level,
-            .src_rect = download.texture_rect * res_scale,
+            .src_rect = download.texture_rect.ScaleRound(res_scale),
             .dst_rect = download.texture_rect,
         };
 
@@ -1154,7 +1154,7 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
         });
 }
 
-void Surface::ScaleUp(u32 new_scale, u8 new_sample_count) {
+void Surface::ScaleUp(float new_scale, u8 new_sample_count) {
     const bool is_mutable = pixel_format == VideoCore::PixelFormat::RGBA8;
 
     vk::ImageCreateFlags flags{};
@@ -1541,7 +1541,7 @@ void Surface::BlitScale(const VideoCore::TextureBlit& blit, bool up_scale) {
 Framebuffer::Framebuffer(TextureRuntime& runtime, const VideoCore::FramebufferParams& params,
                          Surface* color, Surface* depth)
     : VideoCore::FramebufferParams{params}, instance{runtime.GetInstance()},
-      res_scale{color ? color->res_scale : (depth ? depth->res_scale : 1u)},
+      res_scale{color ? color->res_scale : (depth ? depth->res_scale : 1.0f)},
       sample_count{color ? color->sample_count : (depth ? depth->sample_count : u8(1u))} {
     auto& renderpass_cache = runtime.GetRenderpassCache();
     if (shadow_rendering && !color) {

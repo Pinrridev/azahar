@@ -547,7 +547,8 @@ ExtraVSConfig PipelineCache::CalcExtraConfig(const PicaVSConfig& config) {
     // We also don't need the geometry shader if we have the barycentric extension.
     const bool use_geometry_shader = instance.UseGeometryShaders() &&
                                      !config.state.lighting_disable &&
-                                     !instance.IsFragmentShaderBarycentricSupported();
+                                     !instance.IsFragmentShaderBarycentricSupported() &&
+                                     !Settings::values.disable_lighting_gs.GetValue();
 
     res.use_clip_planes = instance.IsShaderClipDistanceSupported();
     res.use_geometry_shader = use_geometry_shader;

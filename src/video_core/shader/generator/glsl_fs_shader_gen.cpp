@@ -2,6 +2,7 @@
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
+#include "common/settings.h"
 #include "video_core/shader/generator/glsl_fs_shader_gen.h"
 
 namespace Pica::Shader::Generator::GLSL {
@@ -134,6 +135,13 @@ vec4 primary_fragment_color = vec4(0.0);
 vec4 secondary_fragment_color = vec4(0.0);
 )";
 
+    // Measurement only: flat colour, no texturing or combiners (fixed cost of everything else)
+    if ((Settings::values.bench_flags.GetValue() & 128) != 0 &&
+        !config.framebuffer.shadow_rendering) {
+        out += "color = primary_color;\n}";
+        return out;
+    }
+
     // Do not do any sort of processing if it's obvious we're not going to pass the alpha test
     if (config.framebuffer.alpha_test_func == FramebufferRegs::CompareFunc::Never) {
         out += "discard; }";
@@ -168,7 +176,7 @@ vec4 secondary_fragment_color = vec4(0.0);
     WriteAlphaTestCondition(config.framebuffer.alpha_test_func);
 
     // Emulate the fog
-    switch (config.texture.fog_mode) {
+    switch ((Settings::values.bench_flags.GetValue() & 16) != 0 ? TexturingRegs::FogMode::None : config.texture.fog_mode.Value()) {
     case TexturingRegs::FogMode::Fog:
         WriteFog();
         break;
@@ -183,7 +191,9 @@ vec4 secondary_fragment_color = vec4(0.0);
     if (config.framebuffer.shadow_rendering) {
         WriteShadow();
     } else {
-        out += "gl_FragDepth = depth;\n";
+        if (!config.framebuffer.fast_depth && (Settings::values.bench_flags.GetValue() & 2) == 0) {
+            out += "gl_FragDepth = depth;\n";
+        }
         // Round the final fragment color to maintain the PICA's 8 bits of precision
         out += "combiner_output = byteround(combiner_output);\n";
         WriteBlending();
@@ -204,6 +214,11 @@ void FragmentModule::WriteDepth() {
     // original range of [-1, 0]. If the depth range is [0, 1], so all we need to do is
     // un-negate the value to range [-1, 0]. Once we have z_over_w, we can do our own transformation
     // according to PICA specification.
+    if (config.framebuffer.fast_depth) {
+        // The vertex stage already produced the PICA depth (never W-buffered here)
+        out += "float depth = gl_FragCoord.z;\n";
+        return;
+    }
     if (profile.has_minus_one_to_one_range) {
         out += "float z_over_w = -2.0 * gl_FragCoord.z + 1.0;\n";
     } else {
@@ -483,7 +498,7 @@ void FragmentModule::WriteTevStage(u32 index) {
 }
 
 void FragmentModule::WriteLighting() {
-    if (!config.lighting.enable) {
+    if (!config.lighting.enable || (Settings::values.bench_flags.GetValue() & 8) != 0) {
         return;
     }
 
@@ -1260,7 +1275,13 @@ void FragmentModule::DefineExtensions() {
     }
 
     if (!profile.is_vulkan) {
-        out += fragment_shader_precision_OES;
+        if ((Settings::values.bench_flags.GetValue() & 1) != 0) {
+            // Experiment: half precision for colour math (2x ALU throughput on Mali Bifrost)
+            out += "#if GL_ES\nprecision highp int;\nprecision mediump float;\n"
+                   "precision highp samplerBuffer;\nprecision highp uimage2D;\n#endif\n";
+        } else {
+            out += fragment_shader_precision_OES;
+        }
     }
 }
 
@@ -1274,10 +1295,10 @@ void FragmentModule::DefineInterface() {
 
     // Input attributes
     define_input("vec4 primary_color", Semantic::Color);
-    define_input("vec2 texcoord0", Semantic::Texcoord0);
-    define_input("vec2 texcoord1", Semantic::Texcoord1);
-    define_input("vec2 texcoord2", Semantic::Texcoord2);
-    define_input("float texcoord0_w", Semantic::Texcoord0_W);
+    define_input("highp vec2 texcoord0", Semantic::Texcoord0);
+    define_input("highp vec2 texcoord1", Semantic::Texcoord1);
+    define_input("highp vec2 texcoord2", Semantic::Texcoord2);
+    define_input("highp float texcoord0_w", Semantic::Texcoord0_W);
     if (use_fragment_shader_barycentric) {
         define_input("pervertex vec4 normquats[]", Semantic::Normquat);
     } else {
@@ -1367,25 +1388,27 @@ void FragmentModule::DefineBindingsGL() {
 }
 
 void FragmentModule::DefineHelpers() {
+    out += Settings::values.skip_color_rounding.GetValue() ? "#define BYTEROUND(x) (x)\n"
+                                 : "#define BYTEROUND(x) (round((x) * 255.0) * (1.0 / 255.0))\n";
     out += R"(
 vec3 quaternion_rotate(vec4 q, vec3 v) {
     return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
 float byteround(float x) {
-    return round(x * 255.0) * (1.0 / 255.0);
+    return BYTEROUND(x);
 }
 
 vec2 byteround(vec2 x) {
-    return round(x * 255.0) * (1.0 / 255.0);
+    return BYTEROUND(x);
 }
 
 vec3 byteround(vec3 x) {
-    return round(x * 255.0) * (1.0 / 255.0);
+    return BYTEROUND(x);
 }
 
 vec4 byteround(vec4 x) {
-    return round(x * 255.0) * (1.0 / 255.0);
+    return BYTEROUND(x);
 }
 
 float getLod(vec2 coord) {
@@ -1680,8 +1703,23 @@ vec4 shadowTextureCube(vec2 uv, float w) {
     }
 }
 
+// Hardware-computed mip level (see Settings::hw_texture_lod). Not used together with border
+// colours, whose early return would put the sampling in non-uniform control flow.
+bool FragmentModule::UseHwTextureLod(u32 unit) const {
+    if (!Settings::values.hw_texture_lod.GetValue()) {
+        return false;
+    }
+    const auto& border = config.texture.texture_border_color[unit];
+    return !border.enable_s && !border.enable_t;
+}
+
 void FragmentModule::DefineTexUnitSampler(u32 texture_unit) {
     out += fmt::format("vec4 sampleTexUnit{}() {{\n", texture_unit);
+    // Measurement only: no texture fetches
+    if ((Settings::values.bench_flags.GetValue() & 256) != 0) {
+        out += "return vec4(0.5);\n}";
+        return;
+    }
     if (texture_unit == 0 &&
         config.texture.texture0_type == TexturingRegs::TextureConfig::Disabled) {
         out += "return vec4(0.0);\n}";
@@ -1713,8 +1751,9 @@ void FragmentModule::DefineTexUnitSampler(u32 texture_unit) {
     case 0:
         switch (config.texture.texture0_type) {
         case TexturingRegs::TextureConfig::Texture2D:
-            out += "return textureLod(tex0, texcoord0, getLod(texcoord0 * "
-                   "vec2(textureSize(tex0, 0))) + tex_lod_bias[0]);";
+            out += UseHwTextureLod(0) ? "return texture(tex0, texcoord0, tex_lod_bias[0]);"
+                                 : "return textureLod(tex0, texcoord0, getLod(texcoord0 * "
+                                   "vec2(textureSize(tex0, 0))) + tex_lod_bias[0]);";
             break;
         case TexturingRegs::TextureConfig::Projection2D:
             // TODO (wwylele): find the exact LOD formula for projection texture
@@ -1738,16 +1777,20 @@ void FragmentModule::DefineTexUnitSampler(u32 texture_unit) {
         }
         break;
     case 1:
-        out += "return textureLod(tex1, texcoord1, getLod(texcoord1 * vec2(textureSize(tex1, "
-               "0))) + tex_lod_bias[1]);";
+        out += UseHwTextureLod(1)
+                   ? "return texture(tex1, texcoord1, tex_lod_bias[1]);"
+                   : "return textureLod(tex1, texcoord1, getLod(texcoord1 * vec2(textureSize(tex1, "
+                     "0))) + tex_lod_bias[1]);";
         break;
     case 2:
         if (config.texture.texture2_use_coord1) {
-            out += "return textureLod(tex2, texcoord1, getLod(texcoord1 * "
-                   "vec2(textureSize(tex2, 0))) + tex_lod_bias[2]);";
+            out += UseHwTextureLod(2) ? "return texture(tex2, texcoord1, tex_lod_bias[2]);"
+                                 : "return textureLod(tex2, texcoord1, getLod(texcoord1 * "
+                                   "vec2(textureSize(tex2, 0))) + tex_lod_bias[2]);";
         } else {
-            out += "return textureLod(tex2, texcoord2, getLod(texcoord2 * "
-                   "vec2(textureSize(tex2, 0))) + tex_lod_bias[2]);";
+            out += UseHwTextureLod(2) ? "return texture(tex2, texcoord2, tex_lod_bias[2]);"
+                                 : "return textureLod(tex2, texcoord2, getLod(texcoord2 * "
+                                   "vec2(textureSize(tex2, 0))) + tex_lod_bias[2]);";
         }
         break;
     case 3:

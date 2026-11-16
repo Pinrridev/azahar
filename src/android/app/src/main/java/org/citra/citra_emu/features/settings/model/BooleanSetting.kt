@@ -121,6 +121,12 @@ enum class BooleanSetting(
         false
     ),
     USE_FRAME_LIMIT(SettingKeys.use_frame_limit(), CitraSettings.SECTION_RENDERER, true),
+    SKIP_CPU_WRITE(SettingKeys.skip_cpu_write(), CitraSettings.SECTION_RENDERER, false),
+    DISABLE_LIGHTING_GS(SettingKeys.disable_lighting_gs(), CitraSettings.SECTION_RENDERER, false),
+    DISABLE_CLIP_PLANE(SettingKeys.disable_clip_plane(), CitraSettings.SECTION_RENDERER, false),
+    FAST_DEPTH(SettingKeys.fast_depth(), CitraSettings.SECTION_RENDERER, true),
+    HW_TEXTURE_LOD(SettingKeys.hw_texture_lod(), CitraSettings.SECTION_RENDERER, true),
+    SKIP_COLOR_ROUNDING(SettingKeys.skip_color_rounding(), CitraSettings.SECTION_RENDERER, false),
     DEBUG_RENDERER(SettingKeys.renderer_debug(), CitraSettings.SECTION_DEBUG, false),
     DISABLE_RIGHT_EYE_RENDER(
         SettingKeys.disable_right_eye_render(),

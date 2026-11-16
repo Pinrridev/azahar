@@ -583,7 +583,10 @@ struct Values {
     SwitchableSetting<bool> use_display_refresh_rate_detection{
         true, Keys::use_display_refresh_rate_detection};
     Setting<bool> use_shader_jit{true, Keys::use_shader_jit};
-    SwitchableSetting<u32, true> resolution_factor{1, 0, 18, Keys::resolution_factor};
+    SwitchableSetting<u32, true> resolution_factor{1, 0, 250, Keys::resolution_factor};
+    // Internal resolution of the bottom screen; 0 = same as resolution_factor. Same encoding.
+    SwitchableSetting<u32, true> bottom_resolution_factor{0, 0, 250,
+                                                          Keys::bottom_resolution_factor};
     SwitchableSetting<AntiAliasingMethod> antialiasing{AntiAliasingMethod::None, "antialiasing"};
     SwitchableSetting<bool> use_integer_scaling{false, Keys::use_integer_scaling};
     SwitchableSetting<double, true> frame_limit{100, 0, 1000, Keys::frame_limit};
@@ -668,6 +671,27 @@ struct Values {
     SwitchableSetting<bool> preload_textures{false, Keys::preload_textures};
     SwitchableSetting<bool> async_custom_loading{true, Keys::async_custom_loading};
     SwitchableSetting<bool> disable_right_eye_render{false, Keys::disable_right_eye_render};
+    // Speed hack ported from Citra MMJ: ignore tiny CPU writes to GPU-rendered surfaces instead
+    // of flushing (GPU->CPU readback) and dropping them. Can cause glitches in some games.
+    Setting<bool> skip_cpu_write{false, Keys::skip_cpu_write};
+    // Speed hack (like Citra MMJ's "geometry shader: disabled"): never use the quaternion fix-up
+    // geometry shader for per-fragment lighting. Geometry shaders are very slow on Mali GPUs; the
+    // cost is occasional lighting artifacts where vertex quaternions flip sign.
+    Setting<bool> disable_lighting_gs{false, Keys::disable_lighting_gs};
+    // Experiment (like Citra MMJ's disable_clip_coef): ignore the PICA user clip plane.
+    Setting<bool> disable_clip_plane{false, Keys::disable_clip_plane};
+    // Local performance experiments (bitmask, only read from config.ini). 0 = off.
+    //   1: fragment shaders use mediump floats on GLES (texture coordinates stay highp)
+    //   2: fragment shaders do not write gl_FragDepth (WRONG depth, only to measure early-Z gain)
+    Setting<u32> bench_flags{0, Keys::bench_flags};
+    // OpenGL: apply the PICA depth mapping in the vertex stage instead of writing gl_FragDepth,
+    // which keeps early depth testing working on tile-based GPUs (Mali): ~+35% at 2x.
+    SwitchableSetting<bool> fast_depth{true, Keys::fast_depth};
+    // Let the GPU pick the texture mip level instead of computing it in the shader with
+    // derivatives (same result in practice, ~+20% GPU throughput on Mali at 2x).
+    SwitchableSetting<bool> hw_texture_lod{true, Keys::hw_texture_lod};
+    // Hack: skip the PICA 8-bit rounding after each TEV stage (~+12% on Mali, tiny colour diffs).
+    SwitchableSetting<bool> skip_color_rounding{false, Keys::skip_color_rounding};
 
     // Audio
     bool audio_muted;

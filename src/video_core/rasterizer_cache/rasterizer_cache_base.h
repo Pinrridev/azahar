@@ -226,7 +226,8 @@ private:
     Common::SlotVector<Framebuffer> slot_framebuffers;
     SurfaceMap dirty_regions;
     PageMap cached_pages;
-    u32 resolution_scale_factor;
+    float resolution_scale_factor;
+    float bottom_scale_factor;
     u8 sample_count;
     FramebufferParams fb_params;
     Settings::TextureFilter filter;

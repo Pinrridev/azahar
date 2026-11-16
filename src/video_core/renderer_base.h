@@ -69,6 +69,11 @@ public:
 
     /// Returns the MSAA sample count
     u8 GetSampleCount() const;
+    /// Returns the exact (possibly fractional, e.g. 1.5) internal resolution scale
+    float GetResolutionScale();
+
+    /// Internal resolution scale of the bottom screen (same as GetResolutionScale by default)
+    float GetBottomResolutionScale();
 
     /// Updates the framebuffer layout of the contained render window handle.
     void UpdateCurrentFramebufferLayout(bool is_portrait_mode = {});

@@ -81,6 +81,7 @@ private:
     void DefineShadowHelpers();
     void DefineProcTexSampler();
     void DefineTexUnitSampler(u32 i);
+    bool UseHwTextureLod(u32 unit) const;
 
 private:
     FSConfig config;

@@ -335,7 +335,10 @@ public:
 
         // Enable the geometry-shader only if we are actually doing per-fragment lighting
         // and care about proper quaternions. Otherwise just use standard vertex+fragment shaders.
-        const bool use_geometry_shader = !config.state.lighting_disable;
+        // The disable_lighting_gs speed hack must match SetupGeometryShader, otherwise the vertex
+        // shader would feed a geometry shader stage that is never bound.
+        const bool use_geometry_shader =
+            !config.state.lighting_disable && !Settings::values.disable_lighting_gs.GetValue();
 
         res.use_clip_planes = profile.has_clip_planes;
         res.use_geometry_shader = use_geometry_shader;

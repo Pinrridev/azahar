@@ -2,12 +2,31 @@
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
+#include "common/settings.h"
 #include "video_core/shader/generator/pica_fs_config.h"
 
 namespace Pica::Shader {
 
+bool FramebufferConfig::CanUseFastDepth(const Pica::RegsInternal& regs) {
+    if (!Settings::values.fast_depth.GetValue()) {
+        return false;
+    }
+    // W-buffering divides by w per pixel, which is not linear: keep writing gl_FragDepth.
+    if (regs.rasterizer.depthmap_enable == Pica::RasterizerRegs::DepthBuffering::WBuffering) {
+        return false;
+    }
+    // Without depth clamping, the GPU clips what falls outside [0, 1]. Only use the fast path
+    // when the whole PICA depth range (z/w in [-1, 0]) maps inside [0, 1], so nothing that was
+    // visible before can be clipped.
+    const float scale = f24::FromRaw(regs.rasterizer.viewport_depth_range).ToFloat32();
+    const float offset = f24::FromRaw(regs.rasterizer.viewport_depth_near_plane).ToFloat32();
+    const float far = offset - scale;
+    return offset >= 0.0f && offset <= 1.0f && far >= 0.0f && far <= 1.0f;
+}
+
 FramebufferConfig::FramebufferConfig(const Pica::RegsInternal& regs) {
     const auto& output_merger = regs.framebuffer.output_merger;
+    fast_depth.Assign(CanUseFastDepth(regs));
     scissor_test_mode.Assign(regs.rasterizer.scissor_test.mode);
     depthmap_enable.Assign(regs.rasterizer.depthmap_enable);
     shadow_rendering.Assign(regs.framebuffer.IsShadowRendering());
@@ -32,6 +51,11 @@ FramebufferConfig::FramebufferConfig(const Pica::RegsInternal& regs) {
 }
 
 void FramebufferConfig::ApplyProfile(const Profile& profile) {
+    // The vertex stage only applies the mapping on OpenGL (see RasterizerAccelerated).
+    if (profile.is_vulkan) {
+        fast_depth.Assign(0);
+    }
+
     // Emulate logic op in the shader if needed and not supported.
     if (!profile.has_logic_op && !alphablend_enable) {
         logic_op.Assign(requested_logic_op);

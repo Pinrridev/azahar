@@ -2,6 +2,11 @@
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
+#ifdef ANDROID
+#include <android/log.h>
+#endif
+#include <map>
+#include "common/settings.h"
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "common/literals.h"
@@ -17,6 +22,17 @@
 #include "video_core/texture/texture_decode.h"
 
 namespace OpenGL {
+
+namespace {
+struct WorkCounters {
+    u64 draws = 0, draw_px = 0, fb_changes = 0, display_transfer = 0, texture_copy = 0,
+        fill = 0, frames = 0;
+    u32 last_fb = 0;
+} g_work;
+bool WorkCountersOn() {
+    return (Settings::values.bench_flags.GetValue() & 4096) != 0;
+}
+} // Anonymous namespace
 
 namespace {
 
@@ -92,6 +108,8 @@ RasterizerOpenGL::RasterizerOpenGL(Memory::MemorySystem& memory, Pica::PicaCore&
       index_buffer{driver, GL_ELEMENT_ARRAY_BUFFER, INDEX_BUFFER_SIZE},
       texture_buffer{driver, GL_TEXTURE_BUFFER, TextureBufferSize(driver, false)},
       texture_lf_buffer{driver, GL_TEXTURE_BUFFER, TextureBufferSize(driver, true)} {
+    fast_depth_backend = true;
+
 
     // Clipping plane 0 is always enabled for PICA fixed clip plane z <= 0
     state.clip_distance[0] = true;
@@ -173,6 +191,19 @@ RasterizerOpenGL::RasterizerOpenGL(Memory::MemorySystem& memory, Pica::PicaCore&
 RasterizerOpenGL::~RasterizerOpenGL() = default;
 
 void RasterizerOpenGL::TickFrame() {
+#ifdef ANDROID
+    if (WorkCountersOn() && ++g_work.frames % 120 == 0) {
+        const double f = 120.0;
+        __android_log_print(ANDROID_LOG_INFO, "AzaharWork",
+                            "por frame: draws=%.0f mpx_dibujados=%.2f cambios_fb=%.1f "
+                            "display_transfer=%.1f texture_copy=%.1f fill=%.1f",
+                            g_work.draws / f, g_work.draw_px / f / 1e6, g_work.fb_changes / f,
+                            g_work.display_transfer / f, g_work.texture_copy / f, g_work.fill / f);
+        const u64 frames = g_work.frames;
+        g_work = {};
+        g_work.frames = frames;
+    }
+#endif
     res_cache.TickFrame();
 }
 
@@ -461,7 +492,7 @@ bool RasterizerOpenGL::SetupGeometryShader() {
     // Enable the quaternion fix-up geometry-shader only if we are actually doing per-fragment
     // lighting and care about proper quaternions. Otherwise just use standard vertex+fragment
     // shaders
-    if (regs.lighting.disable) {
+    if (regs.lighting.disable || Settings::values.disable_lighting_gs.GetValue()) {
         curr_shader_manager->UseTrivialGeometryShader();
     } else {
         curr_shader_manager->UseFixedGeometryShader(regs);
@@ -597,6 +628,31 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
         state.image_shadow_buffer = res_cache.GetSurface(VideoCore::NULL_SURFACE_ID).Handle();
     }
     state.draw.draw_framebuffer = framebuffer->Handle();
+    if (WorkCountersOn()) {
+        // Per render-target breakdown (by surface size)
+        if (framebuffer->color_id) {
+            const auto& cs = res_cache.GetSurface(framebuffer->color_id);
+            static std::map<u32, std::pair<u64, u64>> per_fb;
+            auto& e = per_fb[(cs.width << 16) | cs.height];
+            e.first++;
+            e.second += draw_rect.GetArea();
+            static u64 n = 0;
+            if (++n % 30000 == 0) {
+                std::string line;
+                for (const auto& [k, v] : per_fb) {
+                    line += fmt::format("{}x{}:{}draws/{}Mpx ", k >> 16, k & 0xFFFF, v.first,
+                                        v.second / 1000000);
+                }
+                __android_log_print(ANDROID_LOG_INFO, "AzaharFB", "%s", line.c_str());
+            }
+        }
+        g_work.draws++;
+        g_work.draw_px += draw_rect.GetArea();
+        if (g_work.last_fb != framebuffer->Handle()) {
+            g_work.fb_changes++;
+            g_work.last_fb = framebuffer->Handle();
+        }
+    }
 
     // Sync the viewport
     const auto viewport = fb_helper.Viewport();
@@ -751,6 +807,29 @@ void RasterizerOpenGL::SyncTextureUnits(const Framebuffer* framebuffer) {
 
         // Bind the texture provided by the rasterizer cache
         Surface& surface = res_cache.GetTextureSurface(texture);
+#ifdef ANDROID
+        // Measurement (bench_flags 512): which texture formats are sampled, per bound texture
+        if ((Settings::values.bench_flags.GetValue() & 512) != 0) {
+            static std::array<u64, 32> count{};
+            static std::array<u64, 32> texels{};
+            static u64 total = 0;
+            const auto f = static_cast<u32>(surface.pixel_format) & 31;
+            count[f]++;
+            texels[f] += u64{surface.width} * surface.height;
+            if (++total % 20000 == 0) {
+                std::string line;
+                for (u32 i = 0; i < 32; i++) {
+                    if (count[i] != 0) {
+                        line += fmt::format("{}:{}x/{}kt ",
+                                            VideoCore::PixelFormatAsString(
+                                                static_cast<VideoCore::PixelFormat>(i)),
+                                            count[i], texels[i] / count[i] / 1024);
+                    }
+                }
+                __android_log_print(ANDROID_LOG_INFO, "AzaharTex", "%s", line.c_str());
+            }
+        }
+#endif
         if (!IsFeedbackLoop(texture_index, framebuffer, surface)) {
             BindMaterial(texture_index, surface);
             state.texture_units[texture_index].texture_2d = surface.Handle();
@@ -866,14 +945,17 @@ void RasterizerOpenGL::ClearAll(bool flush) {
 }
 
 bool RasterizerOpenGL::AccelerateDisplayTransfer(const Pica::DisplayTransferConfig& config) {
+    g_work.display_transfer++;
     return res_cache.AccelerateDisplayTransfer(config);
 }
 
 bool RasterizerOpenGL::AccelerateTextureCopy(const Pica::DisplayTransferConfig& config) {
+    g_work.texture_copy++;
     return res_cache.AccelerateTextureCopy(config);
 }
 
 bool RasterizerOpenGL::AccelerateFill(const Pica::MemoryFillConfig& config) {
+    g_work.fill++;
     return res_cache.AccelerateFill(config);
 }
 

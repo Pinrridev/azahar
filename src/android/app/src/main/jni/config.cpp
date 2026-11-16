@@ -2,6 +2,8 @@
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
+#include <fstream>
+#include <iterator>
 #include <iomanip>
 #include <memory>
 #include <ranges>
@@ -29,6 +31,15 @@ Config::Config(u64 title_id) {
     android_config_loc = FileUtil::GetUserPath(FileUtil::UserPath::ConfigDir) + "config.ini";
     std::string ini_buffer;
     FileUtil::ReadFileToString(true, android_config_loc, ini_buffer);
+    // Local benchmarking: a full config pushed over ADB to /data/local/tmp replaces the user's one,
+    // so settings can be switched between test runs without touching the UI.
+    if (std::ifstream bench_file{"/data/local/tmp/azahar_bench_config.ini"}; bench_file) {
+        std::string bench_buffer{std::istreambuf_iterator<char>(bench_file), {}};
+        if (!bench_buffer.empty()) {
+            LOG_WARNING(Config, "Using benchmark config from /data/local/tmp");
+            ini_buffer = std::move(bench_buffer);
+        }
+    }
     if (!ini_buffer.empty()) {
         android_config = std::make_unique<INIReader>(ini_buffer.c_str(), ini_buffer.size());
     }
@@ -207,10 +218,18 @@ void Config::ReadValues() {
     ReadSetting("Renderer", Settings::values.use_shader_jit);
     ReadSetting("Renderer", Settings::values.resolution_factor);
     ReadSetting("Renderer", Settings::values.antialiasing);
+    ReadSetting("Renderer", Settings::values.bottom_resolution_factor);
     ReadSetting("Renderer", Settings::values.use_disk_shader_cache);
     ReadSetting("Renderer", Settings::values.use_vsync);
     ReadSetting("Renderer", Settings::values.use_limit_frames_ahead_of_gpu);
     ReadSetting("Renderer", Settings::values.use_skip_duplicate_frames);
+    ReadSetting("Renderer", Settings::values.skip_cpu_write);
+    ReadSetting("Renderer", Settings::values.disable_lighting_gs);
+    ReadSetting("Renderer", Settings::values.disable_clip_plane);
+    ReadSetting("Renderer", Settings::values.bench_flags);
+    ReadSetting("Renderer", Settings::values.fast_depth);
+    ReadSetting("Renderer", Settings::values.hw_texture_lod);
+    ReadSetting("Renderer", Settings::values.skip_color_rounding);
     ReadSetting("Renderer", Settings::values.texture_filter);
     ReadSetting("Renderer", Settings::values.texture_sampling);
     ReadSetting("Renderer", Settings::values.turbo_limit);

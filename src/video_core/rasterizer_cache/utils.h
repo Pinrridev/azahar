@@ -95,6 +95,14 @@ void EncodeTexture(const SurfaceParams& surface_info, PAddr start_addr, PAddr en
  * @param dest_linear The output buffer where the decoded linear data will be written to.
  * @param convert Whether the pixel format needs to be converted.
  */
+/**
+ * Converts tiled 3DS ETC1 data into standard ETC1 blocks laid out for an OpenGL compressed upload
+ * of the same rectangle (bottom-up block rows, each block vertically flipped and big-endian).
+ * dest must hold width * height / 2 bytes.
+ */
+void TranscodeETC1(const SurfaceParams& surface_info, std::span<const u8> source,
+                   std::span<u8> dest);
+
 void DecodeTexture(const SurfaceParams& surface_info, PAddr start_addr, PAddr end_addr,
                    std::span<u8> source, std::span<u8> dest, bool convert = false);
 

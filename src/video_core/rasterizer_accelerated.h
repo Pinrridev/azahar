@@ -73,6 +73,8 @@ protected:
     Pica::Shader::Generator::VSUniformData vs_data{};
     Pica::Shader::Generator::FSUniformData fs_data{};
     bool vs_data_dirty = true;
+    /// Set by backends whose vertex stage applies the PICA depth mapping (OpenGL)
+    bool fast_depth_backend = false;
     bool fs_data_dirty = true;
 };
 

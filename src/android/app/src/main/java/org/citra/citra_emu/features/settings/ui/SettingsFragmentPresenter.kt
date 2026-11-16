@@ -965,6 +965,18 @@ class SettingsFragmentPresenter(
                 )
             )
             add(
+                SingleChoiceSetting(
+                    editingSettings,
+                    IntSetting.BOTTOM_RESOLUTION_FACTOR,
+                    R.string.bottom_resolution,
+                    R.string.bottom_resolution_description,
+                    R.array.bottomResolutionFactorNames,
+                    R.array.bottomResolutionFactorValues,
+                    IntSetting.BOTTOM_RESOLUTION_FACTOR.key,
+                    IntSetting.BOTTOM_RESOLUTION_FACTOR.defaultValue
+                )
+            )
+            add(
                 SwitchSetting(
                     editingSettings,
                     BooleanSetting.USE_INTEGER_SCALING,
@@ -1210,6 +1222,66 @@ class SettingsFragmentPresenter(
                     R.string.use_limit_frames_ahead_of_gpu_description,
                     BooleanSetting.USE_LIMIT_FRAMES_AHEAD_OF_GPU.key,
                     BooleanSetting.USE_LIMIT_FRAMES_AHEAD_OF_GPU.defaultValue
+                )
+            )
+            add(
+                SwitchSetting(
+                    editingSettings,
+                    BooleanSetting.FAST_DEPTH,
+                    R.string.fast_depth,
+                    R.string.fast_depth_description,
+                    BooleanSetting.FAST_DEPTH.key,
+                    BooleanSetting.FAST_DEPTH.defaultValue
+                )
+            )
+            add(
+                SwitchSetting(
+                    editingSettings,
+                    BooleanSetting.HW_TEXTURE_LOD,
+                    R.string.hw_texture_lod,
+                    R.string.hw_texture_lod_description,
+                    BooleanSetting.HW_TEXTURE_LOD.key,
+                    BooleanSetting.HW_TEXTURE_LOD.defaultValue
+                )
+            )
+            add(
+                SwitchSetting(
+                    editingSettings,
+                    BooleanSetting.SKIP_COLOR_ROUNDING,
+                    R.string.skip_color_rounding,
+                    R.string.skip_color_rounding_description,
+                    BooleanSetting.SKIP_COLOR_ROUNDING.key,
+                    BooleanSetting.SKIP_COLOR_ROUNDING.defaultValue
+                )
+            )
+            add(
+                SwitchSetting(
+                    editingSettings,
+                    BooleanSetting.DISABLE_LIGHTING_GS,
+                    R.string.disable_lighting_gs,
+                    R.string.disable_lighting_gs_description,
+                    BooleanSetting.DISABLE_LIGHTING_GS.key,
+                    BooleanSetting.DISABLE_LIGHTING_GS.defaultValue
+                )
+            )
+            add(
+                SwitchSetting(
+                    editingSettings,
+                    BooleanSetting.DISABLE_CLIP_PLANE,
+                    R.string.disable_clip_plane,
+                    R.string.disable_clip_plane_description,
+                    BooleanSetting.DISABLE_CLIP_PLANE.key,
+                    BooleanSetting.DISABLE_CLIP_PLANE.defaultValue
+                )
+            )
+            add(
+                SwitchSetting(
+                    editingSettings,
+                    BooleanSetting.SKIP_CPU_WRITE,
+                    R.string.skip_cpu_write,
+                    R.string.skip_cpu_write_description,
+                    BooleanSetting.SKIP_CPU_WRITE.key,
+                    BooleanSetting.SKIP_CPU_WRITE.defaultValue
                 )
             )
 

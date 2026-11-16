@@ -179,6 +179,33 @@ static const char* android_config_default_file_content = (BOOST_HANA_STRING(R"(
 # 0: Off, 1 (default): On
 )") DECLARE_KEY(use_skip_duplicate_frames) BOOST_HANA_STRING(R"(
 
+# Speed hack: ignore tiny CPU writes to GPU-rendered surfaces (may cause glitches)
+# 0 (default): Off, 1: On
+)") DECLARE_KEY(skip_cpu_write) BOOST_HANA_STRING(R"(
+
+# Speed hack: skip the lighting fix-up geometry shader (much faster on Mali GPUs)
+# 0 (default): Off, 1: On
+)") DECLARE_KEY(disable_lighting_gs) BOOST_HANA_STRING(R"(
+
+# Experiment: ignore the 3DS user clip plane
+# 0 (default): Off, 1: On
+)") DECLARE_KEY(disable_clip_plane) BOOST_HANA_STRING(R"(
+
+# Local performance experiments (bitmask). 0 (default): none
+)") DECLARE_KEY(bench_flags) BOOST_HANA_STRING(R"(
+
+# OpenGL: compute depth in the vertex stage so the GPU can discard hidden pixels early
+# 0: Off, 1 (default): On
+)") DECLARE_KEY(fast_depth) BOOST_HANA_STRING(R"(
+
+# Let the GPU compute the texture mip level instead of the shader
+# 0: Off, 1 (default): On
+)") DECLARE_KEY(hw_texture_lod) BOOST_HANA_STRING(R"(
+
+# Hack: skip the PICA 8-bit colour rounding after each texture combiner stage
+# 0 (default): Off, 1: On
+)") DECLARE_KEY(skip_color_rounding) BOOST_HANA_STRING(R"(
+
 # Reduce stuttering by storing and loading generated shaders to disk
 # 0: Off, 1 (default. On)
 )") DECLARE_KEY(use_disk_shader_cache) BOOST_HANA_STRING(R"(
@@ -191,6 +218,9 @@ static const char* android_config_default_file_content = (BOOST_HANA_STRING(R"(
 # Antialiasing mode
 # 0 (default): None, 1: MSAAx2, 2: MSAAx4, 3: MSAAx8, 4: MSAAx16
 )") DECLARE_KEY(antialiasing) BOOST_HANA_STRING(R"(
+# Internal resolution of the bottom screen. 0 (default): same as resolution_factor,
+# otherwise the same values as resolution_factor (1, 150, 2, ...)
+)") DECLARE_KEY(bottom_resolution_factor) BOOST_HANA_STRING(R"(
 
 # Use Integer Scaling when the layout allows
 # 0: Off (default), 1: On

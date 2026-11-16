@@ -64,11 +64,11 @@ public:
     }
 
     [[nodiscard]] u32 GetScaledWidth() const noexcept {
-        return width * res_scale;
+        return Common::ScaleCoord(width, res_scale);
     }
 
     [[nodiscard]] u32 GetScaledHeight() const noexcept {
-        return height * res_scale;
+        return Common::ScaleCoord(height, res_scale);
     }
 
     [[nodiscard]] u8 GetSampleCount() const noexcept {
@@ -107,7 +107,7 @@ public:
     u32 height = 0;
     u32 stride = 0;
     u32 levels = 1;
-    u32 res_scale = 1;
+    float res_scale = 1.0f;
     u8 sample_count = 1;
 
     bool is_tiled = false;

@@ -223,7 +223,7 @@ public:
     }
 
     /// Returns resolution scale of the surface
-    u32 GetResScale() const noexcept {
+    float GetResScale() const noexcept {
         return res_scale;
     }
 
@@ -263,7 +263,7 @@ public:
                   const VideoCore::StagingData& staging);
 
     /// Scales up the surface to match the new resolution scale and sample-count.
-    void ScaleUp(u32 new_scale, u8 new_sample_count);
+    void ScaleUp(float new_scale, u8 new_sample_count);
 
     /// Returns the bpp of the internal surface format
     u32 GetInternalBytesPerPixel() const;
@@ -316,7 +316,7 @@ public:
           formats(std::exchange(
               other.formats, {VideoCore::PixelFormat::Invalid, VideoCore::PixelFormat::Invalid})),
           width(std::exchange(other.width, 0)), height(std::exchange(other.height, 0)),
-          res_scale(std::exchange(other.res_scale, 1)),
+          res_scale(std::exchange(other.res_scale, 1.0f)),
           sample_count(std::exchange(other.sample_count, 1)) {}
 
     Framebuffer& operator=(Framebuffer&& other) noexcept {
@@ -331,7 +331,7 @@ public:
                                 {VideoCore::PixelFormat::Invalid, VideoCore::PixelFormat::Invalid});
         width = std::exchange(other.width, 0);
         height = std::exchange(other.height, 0);
-        res_scale = std::exchange(other.res_scale, 1);
+        res_scale = std::exchange(other.res_scale, 1.0f);
         sample_count = std::exchange(other.sample_count, 1);
 
         return *this;
@@ -361,7 +361,7 @@ public:
         return render_pass;
     }
 
-    u32 Scale() const noexcept {
+    float Scale() const noexcept {
         return res_scale;
     }
 
@@ -383,7 +383,7 @@ private:
         VideoCore::PixelFormat::Invalid, VideoCore::PixelFormat::Invalid};
     u32 width{};
     u32 height{};
-    u32 res_scale{1};
+    float res_scale{1.0f};
     u8 sample_count{1};
 };
 

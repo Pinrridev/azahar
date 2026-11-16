@@ -383,6 +383,14 @@ Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceParams& param
         return;
     }
 
+    // Keep 3DS ETC1 textures compressed on OpenGL ES (8x less texture bandwidth). Not when the
+    // texture is upscaled, since scaling needs render-to-texture which compressed formats lack.
+    if (pixel_format == PixelFormat::ETC1 && res_scale == 1 && driver->IsOpenGLES() &&
+        (Settings::values.bench_flags.GetValue() & 1024) != 0) {
+        native_etc1 = true;
+        tuple = {GL_COMPRESSED_RGB8_ETC2, GL_COMPRESSED_RGB8_ETC2, GL_UNSIGNED_BYTE};
+    }
+
     glActiveTexture(TEMP_UNIT);
     const GLenum target =
         texture_type == VideoCore::TextureType::CubeMap ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D;
@@ -465,6 +473,19 @@ void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
 
     const u32 unscaled_width = upload.texture_rect.GetWidth();
     const u32 unscaled_height = upload.texture_rect.GetHeight();
+
+    if (native_etc1) {
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        glActiveTexture(TEMP_UNIT);
+        glBindTexture(GL_TEXTURE_2D, Handle(0));
+        glCompressedTexSubImage2D(GL_TEXTURE_2D, upload.texture_level, upload.texture_rect.left,
+                                  upload.texture_rect.bottom, unscaled_width, unscaled_height,
+                                  tuple.internal_format,
+                                  static_cast<GLsizei>(unscaled_width * unscaled_height / 2),
+                                  staging.mapped.data());
+        return;
+    }
+
     glPixelStorei(GL_UNPACK_ROW_LENGTH, unscaled_width);
 
     glActiveTexture(TEMP_UNIT);
@@ -480,7 +501,7 @@ void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
         .src_level = upload.texture_level,
         .dst_level = upload.texture_level,
         .src_rect = upload.texture_rect,
-        .dst_rect = upload.texture_rect * res_scale,
+        .dst_rect = upload.texture_rect.ScaleRound(res_scale),
     };
     if (res_scale != 1 && !runtime->blit_helper.Filter(*this, blit)) {
         BlitScale(blit, true);
@@ -545,7 +566,7 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
         const VideoCore::TextureBlit blit = {
             .src_level = download.texture_level,
             .dst_level = download.texture_level,
-            .src_rect = download.texture_rect * res_scale,
+            .src_rect = download.texture_rect.ScaleRound(res_scale),
             .dst_rect = download.texture_rect,
         };
         BlitScale(blit, false);
@@ -638,7 +659,7 @@ void Surface::Attach(GLenum target, u32 level, u32 layer, u32 handle) {
     }
 }
 
-void Surface::ScaleUp(u32 new_scale, u8 new_sample_count) {
+void Surface::ScaleUp(float new_scale, u8 new_sample_count) {
     const DebugScope scope(*runtime, Common::Vec4f{},
                            "Surface::ScaleUp (NewScale:{} NewSamples:{})", new_scale,
                            new_sample_count);
@@ -698,7 +719,7 @@ void Surface::BlitScale(const VideoCore::TextureBlit& blit, bool up_scale) {
 Framebuffer::Framebuffer(TextureRuntime& runtime, const VideoCore::FramebufferParams& params,
                          const Surface* color, const Surface* depth)
     : VideoCore::FramebufferParams{params},
-      res_scale{color ? color->res_scale : (depth ? depth->res_scale : 1u)},
+      res_scale{color ? color->res_scale : (depth ? depth->res_scale : 1.0f)},
       sample_count{color ? color->sample_count : (depth ? depth->sample_count : 1u)} {
 
     if (shadow_rendering && !color) {
@@ -729,9 +750,9 @@ Framebuffer::Framebuffer(TextureRuntime& runtime, const VideoCore::FramebufferPa
 
     if (shadow_rendering) {
         glFramebufferParameteri(GL_DRAW_FRAMEBUFFER, GL_FRAMEBUFFER_DEFAULT_WIDTH,
-                                color->width * res_scale);
+                                color->GetScaledWidth());
         glFramebufferParameteri(GL_DRAW_FRAMEBUFFER, GL_FRAMEBUFFER_DEFAULT_HEIGHT,
-                                color->height * res_scale);
+                                color->GetScaledHeight());
         glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
         glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, 0,
                                0);
@@ -780,7 +801,12 @@ Framebuffer::~Framebuffer() = default;
 
 Sampler::Sampler(TextureRuntime&, VideoCore::SamplerParams params) {
     const GLenum mag_filter = PicaToGL::TextureMagFilterMode(params.mag_filter);
-    const GLenum min_filter = PicaToGL::TextureMinFilterMode(params.min_filter, params.mip_filter);
+    GLenum min_filter = PicaToGL::TextureMinFilterMode(params.min_filter, params.mip_filter);
+    // Experiment (bench_flags 2048): bilinear from the nearest mip instead of trilinear
+    if ((Settings::values.bench_flags.GetValue() & 2048) != 0 &&
+        min_filter == GL_LINEAR_MIPMAP_LINEAR) {
+        min_filter = GL_LINEAR_MIPMAP_NEAREST;
+    }
     const GLenum wrap_s = PicaToGL::WrapMode(params.wrap_s);
     const GLenum wrap_t = PicaToGL::WrapMode(params.wrap_t);
     const Common::Vec4f gl_color = PicaToGL::ColorRGBA8(params.border_color);

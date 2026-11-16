@@ -26,6 +26,9 @@ DECLARE_ENUM_FLAG_OPERATORS(SurfaceFlagBits);
 
 class SurfaceBase : public SurfaceParams {
 public:
+    /// The backend stores this ETC1 texture compressed (see TranscodeETC1)
+    bool native_etc1 = false;
+
     SurfaceBase(const SurfaceParams& params, const SurfaceFlagBits& initial_flag_bits);
     ~SurfaceBase();
 

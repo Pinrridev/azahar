@@ -3,6 +3,8 @@
 // Refer to the LICENSE.txt file included.
 
 #include <cstring>
+#include "video_core/shader/generator/pica_fs_config.h"
+#include "common/settings.h"
 #include "common/alignment.h"
 #include "common/math_util.h"
 #include "core/memory.h"
@@ -163,10 +165,26 @@ void RasterizerAccelerated::SyncDrawUniforms() {
     // Sync clip plane uniforms
     if (dirty.CheckClipping()) {
         const auto raw_clip_coef = regs.rasterizer.GetClipCoef();
-        vs_data.enable_clip1 = regs.rasterizer.clip_enable != 0;
+        vs_data.enable_clip1 =
+            regs.rasterizer.clip_enable != 0 && !Settings::values.disable_clip_plane.GetValue();
         vs_data.clip_coef = {raw_clip_coef.x.ToFloat32(), raw_clip_coef.y.ToFloat32(),
                              raw_clip_coef.z.ToFloat32(), raw_clip_coef.w.ToFloat32()};
         vs_data_dirty = true;
+    }
+
+    // Sync the vertex-stage depth mapping (OpenGL "fast depth")
+    {
+        const bool fast = fast_depth_backend &&
+                          Pica::Shader::FramebufferConfig::CanUseFastDepth(regs);
+        const float scale = f24::FromRaw(regs.rasterizer.viewport_depth_range).ToFloat32();
+        const float offset = f24::FromRaw(regs.rasterizer.viewport_depth_near_plane).ToFloat32();
+        if (vs_data.fast_depth != static_cast<u32>(fast) || vs_data.vs_depth_scale != scale ||
+            vs_data.vs_depth_offset != offset) {
+            vs_data.fast_depth = fast;
+            vs_data.vs_depth_scale = scale;
+            vs_data.vs_depth_offset = offset;
+            vs_data_dirty = true;
+        }
     }
 
     // Sync depth testing uniforms

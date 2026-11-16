@@ -73,6 +73,9 @@ struct VSUniformData {
     u32 enable_clip1;
     u32 flip_viewport;
     alignas(16) Common::Vec4f clip_coef;
+    u32 fast_depth;       ///< Apply the PICA depth mapping in the vertex stage (see FastDepth)
+    f32 vs_depth_scale;   ///< Same values as the fragment depth_scale/depth_offset
+    f32 vs_depth_offset;
 #ifdef ENABLE_FREECAM
     alignas(16) std::array<Common::Vec4f, 4> freecam_matrix{
         Common::Vec4f{1.f, 0.f, 0.f, 0.f},
@@ -84,10 +87,10 @@ struct VSUniformData {
 #endif
 };
 #ifdef ENABLE_FREECAM
-static_assert(sizeof(VSUniformData) == 112,
+static_assert(sizeof(VSUniformData) == 128,
               "The size of the VSUniformData does not match the structure in the shader");
 #else
-static_assert(sizeof(VSUniformData) == 32,
+static_assert(sizeof(VSUniformData) == 48,
               "The size of the VSUniformData does not match the structure in the shader");
 #endif
 static_assert(sizeof(VSUniformData) < 16384,

@@ -37,7 +37,8 @@ RasterizerCache<T>::RasterizerCache(Memory::MemorySystem& memory_,
                                     CustomTexManager& custom_tex_manager_, Runtime& runtime_,
                                     Pica::RegsInternal& regs_, RendererBase& renderer_)
     : memory{memory_}, custom_tex_manager{custom_tex_manager_}, runtime{runtime_}, regs{regs_},
-      renderer{renderer_}, resolution_scale_factor{renderer.GetResolutionScaleFactor()},
+      renderer{renderer_}, resolution_scale_factor{renderer.GetResolutionScale()},
+      bottom_scale_factor{renderer.GetBottomResolutionScale()},
       sample_count{renderer.GetSampleCount()}, filter{Settings::values.texture_filter.GetValue()},
       dump_textures{Settings::values.dump_textures.GetValue()},
       use_custom_textures{Settings::values.custom_textures.GetValue()} {
@@ -111,9 +112,11 @@ void RasterizerCache<T>::TickFrame() {
         UnregisterAll();
     }
 
-    const u32 scale_factor = renderer.GetResolutionScaleFactor();
+    const float scale_factor = renderer.GetResolutionScale();
+    const float bottom_factor = renderer.GetBottomResolutionScale();
     const u32 samples = renderer.GetSampleCount();
-    const bool resolution_scale_changed = resolution_scale_factor != scale_factor;
+    const bool resolution_scale_changed =
+        resolution_scale_factor != scale_factor || bottom_scale_factor != bottom_factor;
     const bool sample_count_changed = sample_count != samples;
     const bool use_custom_texture_changed =
         Settings::values.custom_textures.GetValue() != use_custom_textures;
@@ -121,6 +124,7 @@ void RasterizerCache<T>::TickFrame() {
     if (resolution_scale_changed || use_custom_texture_changed || sample_count_changed) {
         resolution_scale_factor = scale_factor;
         sample_count = renderer.GetSampleCount();
+        bottom_scale_factor = bottom_factor;
         use_custom_textures = Settings::values.custom_textures.GetValue();
         if (use_custom_textures) {
             custom_tex_manager.FindCustomTextures();
@@ -236,7 +240,8 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
 
     const SurfaceParams src_info = slot_surfaces[src_surface_id];
     if (output_gap != 0 &&
-        (output_width != src_info.BytesInPixels(src_rect.GetWidth() / src_info.res_scale) *
+        (output_width != src_info.BytesInPixels(
+                             Common::ScaleCoord(src_rect.GetWidth(), 1.0f / src_info.res_scale)) *
                              (src_info.is_tiled ? 8 : 1) ||
          output_gap % src_info.BytesInPixels(src_info.is_tiled ? 64 : 1) != 0)) {
         return false;
@@ -244,10 +249,10 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
 
     SurfaceParams dst_params = src_info;
     dst_params.addr = config.GetPhysicalOutputAddress();
-    dst_params.width = src_rect.GetWidth() / src_info.res_scale;
+    dst_params.width = Common::ScaleCoord(src_rect.GetWidth(), 1.0f / src_info.res_scale);
     dst_params.stride =
         dst_params.width + src_info.PixelsInBytes(src_info.is_tiled ? output_gap / 8 : output_gap);
-    dst_params.height = src_rect.GetHeight() / src_info.res_scale;
+    dst_params.height = Common::ScaleCoord(src_rect.GetHeight(), 1.0f / src_info.res_scale);
     dst_params.res_scale = src_info.res_scale;
     dst_params.UpdateParams();
 
@@ -280,7 +285,7 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
         .dst_level = dst_surface.LevelOf(dst_params.addr),
         .src_offset = {src_rect.left, src_rect.bottom},
         .dst_offset = {dst_rect.left, dst_rect.bottom},
-        .extent = {src_rect.GetWidth(), src_rect.GetHeight()},
+        .extent = {src_rect.GetWidth(), std::min(src_rect.GetHeight(), dst_rect.GetHeight())},
     };
     runtime.CopyTextures(src_surface, dst_surface, texture_copy);
 
@@ -446,6 +451,11 @@ void RasterizerCache<T>::CopySurface(Surface& src_surface, Surface& dst_surface,
     ASSERT(subrect_params.GetInterval() == copy_interval);
 
     if (src_surface.type == SurfaceType::Fill) {
+        if (dst_surface.native_etc1) {
+            // A compressed texture cannot be cleared; it keeps its previous contents.
+            LOG_WARNING(HW_GPU, "Ignoring memory fill over a native ETC1 texture");
+            return;
+        }
         const TextureClear clear = {
             .texture_level = dst_surface.LevelOf(copy_addr),
             .texture_rect = dst_surface.GetScaledSubRect(subrect_params),
@@ -455,8 +465,8 @@ void RasterizerCache<T>::CopySurface(Surface& src_surface, Surface& dst_surface,
         return;
     }
 
-    const u32 src_scale = src_surface.res_scale;
-    const u32 dst_scale = dst_surface.res_scale;
+    const float src_scale = src_surface.res_scale;
+    const float dst_scale = dst_surface.res_scale;
     const u32 src_sample_count = src_surface.sample_count;
     const u32 dst_sample_count = dst_surface.sample_count;
     if ((src_scale > dst_scale) || (src_sample_count > dst_sample_count)) {
@@ -465,7 +475,9 @@ void RasterizerCache<T>::CopySurface(Surface& src_surface, Surface& dst_surface,
 
     const auto src_rect = src_surface.GetScaledSubRect(subrect_params);
     const auto dst_rect = dst_surface.GetScaledSubRect(subrect_params);
-    if (src_scale == dst_scale) {
+    // With fractional scales the same sub-rect can round to different sizes in each surface
+    if (src_scale == dst_scale && src_rect.GetWidth() == dst_rect.GetWidth() &&
+        src_rect.GetHeight() == dst_rect.GetHeight()) {
         const TextureCopy copy = {
             .src_level = src_surface.LevelOf(copy_addr),
             .dst_level = dst_surface.LevelOf(copy_addr),
@@ -652,7 +664,7 @@ typename T::Surface& RasterizerCache<T>::GetTextureCube(const TextureCubeConfig&
         };
         info.SetDefaultStride();
 
-        u32 res_scale = 1;
+        float res_scale = 1.0f;
         for (u32 i = 0; i < addresses.size(); i++) {
             if (!addresses[i]) {
                 continue;
@@ -736,6 +748,11 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
     color_params.is_tiled = true;
     color_params.res_scale = resolution_scale_factor;
     color_params.sample_count = sample_count;
+    // Render targets shaped like the bottom screen (240x320) use their own resolution.
+    // It is usually 2D/UI and shown smaller, so rendering it at a lower scale saves GPU time.
+    if (config.GetWidth() == 240 && config.GetHeight() == 320) {
+        color_params.res_scale = bottom_scale_factor;
+    }
     color_params.width = config.GetWidth();
     color_params.height = config.GetHeight();
     SurfaceParams depth_params = color_params;
@@ -894,7 +911,7 @@ SurfaceId RasterizerCache<T>::FindMatch(const SurfaceParams& params, ScaleMatch 
                                         std::optional<SurfaceInterval> validate_interval) {
     SurfaceId match_id{};
     bool match_valid = false;
-    u32 match_scale = 0;
+    float match_scale = 0.0f;
     u8 match_sample_count = 0;
     SurfaceInterval match_interval{};
 
@@ -1090,8 +1107,12 @@ void RasterizerCache<T>::UploadSurface(Surface& surface, SurfaceInterval interva
     }
 
     const auto upload_data = source_ptr.GetWriteBytes(load_info.end - load_info.addr);
-    DecodeTexture(load_info, load_info.addr, load_info.end, upload_data, staging.mapped,
-                  runtime.NeedsConversion(surface));
+    if (surface.native_etc1) {
+        TranscodeETC1(load_info, upload_data, staging.mapped);
+    } else {
+        DecodeTexture(load_info, load_info.addr, load_info.end, upload_data, staging.mapped,
+                      runtime.NeedsConversion(surface));
+    }
 
     const bool should_dump = False(surface.flags & SurfaceFlagBits::Custom) &&
                              False(surface.flags & SurfaceFlagBits::RenderTarget);
@@ -1312,7 +1333,7 @@ bool RasterizerCache<T>::ValidateByReinterpretation(Surface& surface, SurfacePar
         if (boost::icl::is_empty(copy_interval & interval)) {
             return false;
         }
-        const u32 res_scale = src_surface.res_scale;
+        const float res_scale = src_surface.res_scale;
         const u8 sample_count = src_surface.sample_count;
         if ((res_scale > surface.res_scale) || (sample_count > surface.sample_count)) {
             surface.ScaleUp(res_scale, sample_count);
@@ -1326,7 +1347,9 @@ bool RasterizerCache<T>::ValidateByReinterpretation(Surface& surface, SurfacePar
             .dst_level = surface.LevelOf(addr),
             .src_offset = {src_rect.left, src_rect.bottom},
             .dst_offset = {dst_rect.left, dst_rect.bottom},
-            .extent = {src_rect.GetWidth(), src_rect.GetHeight()},
+            // Rounding of fractional scales can make the rects differ by a pixel
+            .extent = {std::min(src_rect.GetWidth(), dst_rect.GetWidth()),
+                       std::min(src_rect.GetHeight(), dst_rect.GetHeight())},
         };
         return runtime.Reinterpret(src_surface, surface, reinterpret);
     }
@@ -1459,6 +1482,9 @@ void RasterizerCache<T>::InvalidateRegion(PAddr addr, u32 size, SurfaceId region
         // If the CPU is invalidating this region we want to remove it
         // to (likely) mark the memory pages as uncached
         if (!region_owner_id && size <= 8) {
+            if (Settings::values.skip_cpu_write.GetValue()) {
+                return;
+            }
             FlushRegion(surface.addr, surface.size, surface_id);
             remove_surfaces.push_back(surface_id);
             return;

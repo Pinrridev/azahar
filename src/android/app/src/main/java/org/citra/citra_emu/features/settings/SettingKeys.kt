@@ -45,8 +45,15 @@ object SettingKeys {
     external fun use_vsync(): String
     external fun use_limit_frames_ahead_of_gpu(): String
     external fun use_skip_duplicate_frames(): String
+    external fun skip_cpu_write(): String
+    external fun disable_lighting_gs(): String
+    external fun disable_clip_plane(): String
+    external fun fast_depth(): String
+    external fun hw_texture_lod(): String
+    external fun skip_color_rounding(): String
     external fun use_shader_jit(): String
     external fun resolution_factor(): String
+    external fun bottom_resolution_factor(): String
     external fun frame_limit(): String
     external fun turbo_limit(): String
     external fun texture_filter(): String

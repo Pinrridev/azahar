@@ -68,8 +68,9 @@ public:
                                bool flip_rect, const Pica::RasterizerRegs& regs,
                                Common::Rectangle<u32> surfaces_rect)
         : res_cache{res_cache_}, fb{fb_} {
-        const u32 res_scale = fb->Scale();
-        const u32 height = surfaces_rect.GetHeight() / res_scale;
+        const float res_scale = fb->Scale();
+        const u32 height = Common::ScaleCoord(surfaces_rect.GetHeight(), 1.0f / res_scale);
+        const auto scale = [res_scale](s32 value) { return Common::ScaleCoord(value, res_scale); };
 
         // Determine the draw rectangle (render area + scissor)
         Common::Rectangle viewport_rect = regs.GetViewportRect();
@@ -78,36 +79,37 @@ public:
         }
 
         draw_rect.left =
-            std::clamp<s32>(static_cast<s32>(surfaces_rect.left) + viewport_rect.left * res_scale,
+            std::clamp<s32>(static_cast<s32>(surfaces_rect.left) + scale(viewport_rect.left),
                             surfaces_rect.left, surfaces_rect.right);
         draw_rect.top =
-            std::clamp<s32>(static_cast<s32>(surfaces_rect.bottom) + viewport_rect.top * res_scale,
+            std::clamp<s32>(static_cast<s32>(surfaces_rect.bottom) + scale(viewport_rect.top),
                             surfaces_rect.bottom, surfaces_rect.top);
         draw_rect.right =
-            std::clamp<s32>(static_cast<s32>(surfaces_rect.left) + viewport_rect.right * res_scale,
+            std::clamp<s32>(static_cast<s32>(surfaces_rect.left) + scale(viewport_rect.right),
                             surfaces_rect.left, surfaces_rect.right);
         draw_rect.bottom = std::clamp<s32>(static_cast<s32>(surfaces_rect.bottom) +
-                                               viewport_rect.bottom * res_scale,
+                                               scale(viewport_rect.bottom),
                                            surfaces_rect.bottom, surfaces_rect.top);
 
         // Update viewport
-        viewport.x = static_cast<s32>(surfaces_rect.left) + viewport_rect.left * res_scale;
-        viewport.y = static_cast<s32>(surfaces_rect.bottom) + viewport_rect.bottom * res_scale;
-        viewport.width = static_cast<s32>(viewport_rect.GetWidth() * res_scale);
-        viewport.height = static_cast<s32>(viewport_rect.GetHeight() * res_scale);
+        viewport.x = static_cast<s32>(surfaces_rect.left) + scale(viewport_rect.left);
+        viewport.y = static_cast<s32>(surfaces_rect.bottom) + scale(viewport_rect.bottom);
+        viewport.width = std::abs(scale(viewport_rect.right) - scale(viewport_rect.left));
+        viewport.height = std::abs(scale(viewport_rect.top) - scale(viewport_rect.bottom));
 
         // Scissor checks are window-, not viewport-relative, which means that if the cached texture
         // sub-rect changes, the scissor bounds also need to be updated.
-        scissor_rect.left = static_cast<s32>(surfaces_rect.left + regs.scissor_test.x1 * res_scale);
+        scissor_rect.left =
+            static_cast<s32>(surfaces_rect.left) + scale(regs.scissor_test.x1.Value());
         scissor_rect.bottom =
-            static_cast<s32>(surfaces_rect.bottom + regs.scissor_test.y1 * res_scale);
+            static_cast<s32>(surfaces_rect.bottom) + scale(regs.scissor_test.y1.Value());
 
         // x2, y2 have +1 added to cover the entire pixel area, otherwise you might get cracks when
         // scaling or doing multisampling.
         scissor_rect.right =
-            static_cast<s32>(surfaces_rect.left + (regs.scissor_test.x2 + 1) * res_scale);
+            static_cast<s32>(surfaces_rect.left) + scale(regs.scissor_test.x2.Value() + 1);
         scissor_rect.top =
-            static_cast<s32>(surfaces_rect.bottom + (regs.scissor_test.y2 + 1) * res_scale);
+            static_cast<s32>(surfaces_rect.bottom) + scale(regs.scissor_test.y2.Value() + 1);
 
         if (flip_rect) {
             scissor_rect = scissor_rect.VerticalMirror(height);
@@ -115,7 +117,7 @@ public:
     }
 
     ~FramebufferHelper() {
-        const Common::Rectangle draw_rect_unscaled{draw_rect / fb->Scale()};
+        const Common::Rectangle draw_rect_unscaled{draw_rect.ScaleRound(1.0f / fb->Scale())};
         const auto invalidate = [&](SurfaceId surface_id, u32 level) {
             const auto& surface = res_cache->GetSurface(surface_id);
             const SurfaceInterval interval = surface.GetSubRectInterval(draw_rect_unscaled, level);

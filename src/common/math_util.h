@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <cmath>
 #include <cstdlib>
 #include <span>
 #include <type_traits>
@@ -17,6 +18,12 @@
 namespace Common {
 
 constexpr float PI = 3.14159265f;
+
+/// Scales an integer coordinate or size by a (possibly fractional) factor, rounding to nearest.
+template <typename T>
+[[nodiscard]] T ScaleCoord(const T value, const float s) {
+    return static_cast<T>(std::lround(static_cast<float>(value) * s));
+}
 
 template <class T>
 struct Rectangle {
@@ -70,6 +77,12 @@ struct Rectangle {
     [[nodiscard]] Rectangle<T> Scale(const float s) const {
         return Rectangle{left, top, static_cast<T>(left + GetWidth() * s),
                          static_cast<T>(top + GetHeight() * s)};
+    }
+    /// Multiplies every edge by a (possibly fractional) factor, rounding each edge to the nearest
+    /// integer so that rectangles sharing an edge still share it after scaling.
+    [[nodiscard]] Rectangle<T> ScaleRound(const float s) const {
+        return Rectangle{ScaleCoord(left, s), ScaleCoord(top, s), ScaleCoord(right, s),
+                         ScaleCoord(bottom, s)};
     }
     [[nodiscard]] Rectangle<T> VerticalMirror(T ref_height) const {
         return Rectangle{left, ref_height - bottom, right, ref_height - top};

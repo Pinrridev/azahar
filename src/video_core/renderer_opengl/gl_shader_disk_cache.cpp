@@ -40,6 +40,12 @@ ShaderCacheVersionHash GetShaderCacheVersionHash() {
     ShaderCacheVersionHash hash{};
     const std::size_t length = std::min(std::strlen(Common::g_shader_cache_version), hash.size());
     std::memcpy(hash.data(), Common::g_shader_cache_version, length);
+    // Settings that change the generated shader source without being part of its key:
+    // switching them must invalidate the precompiled programs.
+    const u8 options = (Settings::values.hw_texture_lod.GetValue() ? 1 : 0) |
+                       (Settings::values.skip_color_rounding.GetValue() ? 2 : 0) |
+                       ((Settings::values.bench_flags.GetValue() & 0xFF) << 2);
+    hash[hash.size() - 1] ^= options;
     return hash;
 }
 

@@ -98,7 +98,7 @@ Common::Rectangle<u32> SurfaceParams::GetSubRect(const SurfaceParams& sub_surfac
 }
 
 Common::Rectangle<u32> SurfaceParams::GetScaledSubRect(const SurfaceParams& sub_surface) const {
-    return GetSubRect(sub_surface) * res_scale;
+    return GetSubRect(sub_surface).ScaleRound(res_scale);
 }
 
 SurfaceParams SurfaceParams::FromInterval(SurfaceInterval interval) const {
