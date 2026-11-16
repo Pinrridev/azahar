@@ -53,6 +53,7 @@ import com.google.android.material.slider.Slider
 import java.io.File
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import org.citra.citra_emu.BuildConfig
 import org.citra.citra_emu.CitraApplication
 import org.citra.citra_emu.EmulationNavigationDirections
 import org.citra.citra_emu.NativeLibrary
@@ -1496,6 +1497,20 @@ class EmulationFragment :
             perfStatsUpdater = Runnable {
                 val sb = StringBuilder()
                 val perfStats = NativeLibrary.getPerfStats()
+                // Benchmark builds: dump the stats to logcat so they can be read over ADB
+                if (BuildConfig.APPLICATION_ID.endsWith(".benchmark") && perfStats[fps] > 0) {
+                    android.util.Log.i(
+                        "AzaharPerf",
+                        String.format(
+                            java.util.Locale.ROOT,
+                            "fps=%.2f speed=%.3f frame=%.2f gpu=%.2f swap=%.2f ipc=%.2f svc=%.2f rem=%.2f",
+                            perfStats[fps], perfStats[speed], perfStats[frametime] * 1000.0,
+                            perfStats[timeGpu] * 1000.0, perfStats[timeSwap] * 1000.0,
+                            perfStats[timeIpc] * 1000.0, perfStats[timeSvc] * 1000.0,
+                            perfStats[timeRem] * 1000.0
+                        )
+                    )
+                }
                 val dividerString = "\u00A0\u2502 "
                 if (perfStats[fps] > 0) {
                     if (activeSettings.get(BooleanSetting.PERF_OVERLAY_SHOW_FPS)) {

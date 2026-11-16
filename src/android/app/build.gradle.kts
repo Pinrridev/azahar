@@ -158,6 +158,25 @@ android {
             }
         }
 
+        // Local benchmarking build: debuggable (so `adb shell run-as` can edit config.ini) but
+        // with the native code built optimized, exactly like relWithDebInfoLite.
+        register("bench") {
+            initWith(getByName("relWithDebInfoLite"))
+            // "benchmark" in the package name makes Unisoc firmware enable its benchmark power
+            // scene (DDR frequency scaling locked), see /vendor/etc/sprd_performance_config.xml
+            applicationIdSuffix = ".benchmark"
+            versionNameSuffix = "-retroid"
+            // Final build for daily use: not debuggable (the ADB config override in
+            // jni/config.cpp does not need it)
+            isDebuggable = false
+            isJniDebuggable = false
+            externalNativeBuild {
+                cmake {
+                    arguments("-DCMAKE_BUILD_TYPE=RelWithDebInfo")
+                }
+            }
+        }
+
         // Signed by debug key disallowing distribution on Play Store.
         // Attaches 'debug' suffix to version and package name, allowing installation alongside the release build.
         debug {

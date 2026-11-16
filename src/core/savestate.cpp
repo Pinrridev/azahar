@@ -301,10 +301,11 @@ bool System::LoadStateBuffer(std::vector<u8> buffer) {
     }
     std::string revision = fmt::format("{:02x}", fmt::join(header.revision, ""));
     if (revision != Common::g_scm_rev) {
-        LOG_ERROR(Core,
-                  "Save state file created from a different revision (core: {}, savestate: {})",
-                  Common::g_scm_rev, revision);
-        return false;
+        // Local benchmarking builds: try anyway so states from the official build can be reused.
+        LOG_WARNING(Core,
+                    "Save state file created from a different revision (core: {}, savestate: {}), "
+                    "loading anyway",
+                    Common::g_scm_rev, revision);
     }
 
     std::vector<u8> state(buffer.begin() + sizeof(CSTHeader), buffer.end());
