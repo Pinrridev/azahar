@@ -9,6 +9,7 @@
 #include "common/archives.h"
 #include "common/file_util.h"
 #include "common/logging/log.h"
+#include "common/scope_exit.h"
 #include "common/scm_rev.h"
 #include "common/swap.h"
 #include "common/zstd_compression.h"
@@ -37,6 +38,42 @@ static_assert(sizeof(CSTHeader) == 256, "CSTHeader should be 256 bytes");
 #pragma pack(pop)
 
 constexpr std::array<u8, 4> header_magic_bytes{{'C', 'S', 'T', 0x1B}};
+constexpr std::size_t max_savestate_size = 512 * 1024 * 1024;
+
+static CSTHeader CreateSaveStateHeader(u64 program_id) {
+    CSTHeader header{};
+    header.filetype = header_magic_bytes;
+    header.program_id = program_id;
+
+    std::string rev_bytes;
+    CryptoPP::StringSource ss(Common::g_scm_rev, true,
+                              new CryptoPP::HexDecoder(new CryptoPP::StringSink(rev_bytes)));
+    std::memcpy(header.revision.data(), rev_bytes.data(), sizeof(header.revision));
+    header.time = std::chrono::duration_cast<std::chrono::seconds>(
+                      std::chrono::system_clock::now().time_since_epoch())
+                      .count();
+
+    const std::string build_fullname = Common::g_build_fullname;
+    std::memcpy(header.build_name.data(), build_fullname.c_str(),
+                std::min(build_fullname.length(), sizeof(header.build_name) - 1));
+
+    const std::string build_version = Common::g_build_version;
+    std::memcpy(header.build_version.data(), build_version.c_str(),
+                std::min(build_version.length(), sizeof(header.build_version) - 1));
+    return header;
+}
+
+static std::vector<u8> DecompressSaveState(std::span<const u8> compressed) {
+    if (compressed.size() > max_savestate_size) {
+        throw std::runtime_error("Savestate compressed data exceeds the size limit");
+    }
+    auto decompressed =
+        Common::Compression::DecompressDataZSTD(compressed, max_savestate_size);
+    if (decompressed.empty()) {
+        throw std::runtime_error("Invalid or oversized savestate compressed data");
+    }
+    return decompressed;
+}
 
 static std::string GetSaveStatePath(u64 program_id, u64 movie_id, u32 slot) {
     if (movie_id) {
@@ -159,8 +196,14 @@ void System::SaveState(u32 slot) const {
     oa&* this;
 
     const std::string& str{sstream.str()};
+    if (str.empty() || str.size() > max_savestate_size) {
+        throw std::runtime_error("Savestate data exceeds the size limit");
+    }
     const auto data = std::span<const u8>{reinterpret_cast<const u8*>(str.data()), str.size()};
     auto buffer = Common::Compression::CompressDataZSTDDefault(data);
+    if (buffer.empty() || buffer.size() > max_savestate_size) {
+        throw std::runtime_error("Could not compress savestate data");
+    }
 
     const u64 movie_id = movie.GetCurrentMovieID();
     const auto path = GetSaveStatePath(title_id, movie_id, slot);
@@ -168,29 +211,35 @@ void System::SaveState(u32 slot) const {
         throw std::runtime_error("Could not create path " + path);
     }
 
-    FileUtil::IOFile file(path, "wb");
-    if (!file) {
-        throw std::runtime_error("Could not open file " + path);
+    const auto temporary_path = path + ".tmp";
+    SCOPE_EXIT({
+        if (FileUtil::Exists(temporary_path) && !FileUtil::Delete(temporary_path)) {
+            LOG_ERROR(Core, "Could not remove temporary savestate file {}", temporary_path);
+        }
+    });
+
+    const CSTHeader header = CreateSaveStateHeader(title_id);
+    {
+        FileUtil::IOFile file(temporary_path, "wb");
+        if (!file) {
+            throw std::runtime_error("Could not open file " + temporary_path);
+        }
+
+        if (file.WriteBytes(&header, sizeof(header)) != sizeof(header) ||
+            file.WriteBytes(buffer.data(), buffer.size()) != buffer.size()) {
+            throw std::runtime_error("Could not write to file " + temporary_path);
+        }
+        if (!file.Flush() || !file.Close()) {
+            throw std::runtime_error("Could not flush file " + temporary_path);
+        }
     }
 
-    CSTHeader header{};
-    header.filetype = header_magic_bytes;
-    header.program_id = title_id;
-    std::string rev_bytes;
-    CryptoPP::StringSource ss(Common::g_scm_rev, true,
-                              new CryptoPP::HexDecoder(new CryptoPP::StringSink(rev_bytes)));
-    std::memcpy(header.revision.data(), rev_bytes.data(), sizeof(header.revision));
-    header.time = std::chrono::duration_cast<std::chrono::seconds>(
-                      std::chrono::system_clock::now().time_since_epoch())
-                      .count();
-    const std::string build_fullname = Common::g_build_fullname;
-    std::memset(header.build_name.data(), 0, sizeof(header.build_name));
-    std::memcpy(header.build_name.data(), build_fullname.c_str(),
-                std::min(build_fullname.length(), sizeof(header.build_name) - 1));
-
-    if (file.WriteBytes(&header, sizeof(header)) != sizeof(header) ||
-        file.WriteBytes(buffer.data(), buffer.size()) != buffer.size()) {
-        throw std::runtime_error("Could not write to file " + path);
+    const u64 expected_size = sizeof(header) + buffer.size();
+    if (FileUtil::GetSize(temporary_path) != expected_size) {
+        throw std::runtime_error("Incomplete savestate file " + temporary_path);
+    }
+    if (!FileUtil::Rename(temporary_path, path)) {
+        throw std::runtime_error("Could not replace savestate file " + path);
     }
 }
 
@@ -211,9 +260,15 @@ void System::LoadState(u32 slot) {
 
     std::vector<u8> decompressed;
     {
-        std::vector<u8> buffer(FileUtil::GetSize(path) - sizeof(CSTHeader));
-
         FileUtil::IOFile file(path, "rb");
+        if (!file) {
+            throw std::runtime_error("Could not open file at " + path);
+        }
+        const u64 file_size = file.GetSize();
+        if (file_size < sizeof(CSTHeader) ||
+            file_size - sizeof(CSTHeader) > max_savestate_size) {
+            throw std::runtime_error("Invalid savestate file size");
+        }
 
         // load header
         CSTHeader header;
@@ -229,10 +284,11 @@ void System::LoadState(u32 slot) {
             throw std::runtime_error("Invalid savestate");
         }
 
+        std::vector<u8> buffer(file_size - sizeof(CSTHeader));
         if (file.ReadBytes(buffer.data(), buffer.size()) != buffer.size()) {
             throw std::runtime_error("Could not read from file at " + path);
         }
-        decompressed = Common::Compression::DecompressDataZSTD(buffer);
+        decompressed = DecompressSaveState(buffer);
     }
     std::istringstream sstream{
         std::string{reinterpret_cast<char*>(decompressed.data()), decompressed.size()},
@@ -251,28 +307,16 @@ std::vector<u8> System::SaveStateBuffer() const {
     oa&* this;
 
     const std::string& str{sstream.str()};
+    if (str.empty() || str.size() > max_savestate_size) {
+        throw std::runtime_error("Savestate data exceeds the size limit");
+    }
     const auto data = std::span<const u8>{reinterpret_cast<const u8*>(str.data()), str.size()};
     auto buffer = Common::Compression::CompressDataZSTDDefault(data);
+    if (buffer.empty() || buffer.size() > max_savestate_size) {
+        throw std::runtime_error("Could not compress savestate data");
+    }
 
-    CSTHeader header{};
-    header.filetype = header_magic_bytes;
-    header.program_id = title_id;
-    std::string rev_bytes;
-    CryptoPP::StringSource ss(Common::g_scm_rev, true,
-                              new CryptoPP::HexDecoder(new CryptoPP::StringSink(rev_bytes)));
-    std::memcpy(header.revision.data(), rev_bytes.data(), sizeof(header.revision));
-    header.time = std::chrono::duration_cast<std::chrono::seconds>(
-                      std::chrono::system_clock::now().time_since_epoch())
-                      .count();
-    const std::string build_fullname = Common::g_build_fullname;
-    std::memset(header.build_name.data(), 0, sizeof(header.build_name));
-    std::memcpy(header.build_name.data(), build_fullname.c_str(),
-                std::min(build_fullname.length(), sizeof(header.build_name) - 1));
-
-    const std::string build_version = Common::g_build_version;
-    std::memset(header.build_version.data(), 0, sizeof(header.build_version));
-    std::memcpy(header.build_version.data(), build_version.c_str(),
-                std::min(build_version.length(), sizeof(header.build_version) - 1));
+    const CSTHeader header = CreateSaveStateHeader(title_id);
 
     std::vector<u8> result((u8*)&header, (u8*)&header + sizeof(header));
     std::copy(buffer.begin(), buffer.end(), std::back_inserter(result));
@@ -288,28 +332,25 @@ bool System::LoadStateBuffer(std::vector<u8> buffer) {
         return false;
     }
 
-    header = *((CSTHeader*)buffer.data());
+    std::memcpy(&header, buffer.data(), sizeof(header));
 
-    if (header.filetype != header_magic_bytes) {
-        LOG_ERROR(Core, "Invalid save state");
+    SaveStateInfo info{};
+    info.slot = 0;
+    if (!ValidateSaveState(header, info, title_id, movie.GetCurrentMovieID()) ||
+        info.status == SaveStateInfo::ValidationStatus::BuildMismatch) {
+        LOG_ERROR(Core, "Invalid or incompatible save state");
         return false;
     }
 
-    if (header.program_id != title_id) {
-        LOG_ERROR(Core, "Save state isn't for the current game");
+    const std::span<const u8> compressed{buffer.data() + sizeof(CSTHeader),
+                                         buffer.size() - sizeof(CSTHeader)};
+    std::vector<u8> decompressed;
+    try {
+        decompressed = DecompressSaveState(compressed);
+    } catch (const std::exception& e) {
+        LOG_ERROR(Core, "Could not decompress save state: {}", e.what());
         return false;
     }
-    std::string revision = fmt::format("{:02x}", fmt::join(header.revision, ""));
-    if (revision != Common::g_scm_rev) {
-        // Local benchmarking builds: try anyway so states from the official build can be reused.
-        LOG_WARNING(Core,
-                    "Save state file created from a different revision (core: {}, savestate: {}), "
-                    "loading anyway",
-                    Common::g_scm_rev, revision);
-    }
-
-    std::vector<u8> state(buffer.begin() + sizeof(CSTHeader), buffer.end());
-    auto decompressed = Common::Compression::DecompressDataZSTD(state);
 
     std::istringstream sstream{
         std::string{reinterpret_cast<char*>(decompressed.data()), decompressed.size()},

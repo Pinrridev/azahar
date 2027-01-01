@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <ctime>
+#include <limits>
 #include <mutex>
 #include <sstream>
 #include <zstd.h>
@@ -57,6 +58,11 @@ std::size_t GetDecompressedSize(std::span<const u8> compressed) {
 }
 
 std::vector<u8> DecompressDataZSTD(std::span<const u8> compressed) {
+    return DecompressDataZSTD(compressed, std::numeric_limits<std::size_t>::max());
+}
+
+std::vector<u8> DecompressDataZSTD(std::span<const u8> compressed,
+                                   std::size_t max_decompressed_size) {
     const std::size_t decompressed_size = GetDecompressedSize(compressed);
 
     if (decompressed_size == ZSTD_CONTENTSIZE_UNKNOWN) {
@@ -68,19 +74,24 @@ std::vector<u8> DecompressDataZSTD(std::span<const u8> compressed) {
                   ZSTD_getErrorName(decompressed_size), decompressed_size);
         return {};
     }
+    if (decompressed_size > max_decompressed_size) {
+        LOG_ERROR(Common, "ZSTD decompressed size {} exceeds limit {}", decompressed_size,
+                  max_decompressed_size);
+        return {};
+    }
 
     std::vector<u8> decompressed(decompressed_size);
     const std::size_t uncompressed_result_size = ZSTD_decompress(
         decompressed.data(), decompressed.size(), compressed.data(), compressed.size());
 
-    if (decompressed_size != uncompressed_result_size) {
-        LOG_ERROR(Common, "ZSTD decompression expected {} bytes, got {}", decompressed_size,
-                  uncompressed_result_size);
-        return {};
-    }
     if (ZSTD_isError(uncompressed_result_size)) {
         LOG_ERROR(Common, "Error decompressing ZSTD data: {} ({})",
                   ZSTD_getErrorName(uncompressed_result_size), uncompressed_result_size);
+        return {};
+    }
+    if (decompressed_size != uncompressed_result_size) {
+        LOG_ERROR(Common, "ZSTD decompression expected {} bytes, got {}", decompressed_size,
+                  uncompressed_result_size);
         return {};
     }
 

@@ -15,6 +15,16 @@ Primary workload: The Legend of Zelda: Majora's Mask 3D, prioritizing stable nat
 - Do not claim performance gains from pixel-count arithmetic alone; confirm image quality and device behavior.
 - Keep changes scoped to the Redmi 12 profile where device-specific behavior is required. Do not introduce broad device heuristics without a demonstrated need.
 
+## Phase 0 — Verified source map
+
+- Settings and resolution policy: `src/common/settings.{h,cpp}`, `src/video_core/rasterizer_cache/`, Android JNI configuration under `src/android/app/src/main/jni/`, and Android settings UI under `src/android/app/src/main/java/`.
+- Vulkan format usage and surface allocation: `src/video_core/renderer_vulkan/vk_instance.cpp` and `vk_texture_runtime.cpp`; shadow storage descriptors are selected dynamically in `vk_rasterizer.cpp`.
+- Save/load request safe point: `src/core/core.cpp`; serialization lifecycle and host-resource reconstruction: `System::serialize()` in the same file.
+- Save-state header, compression, and file I/O: `src/core/savestate.cpp`; shared Zstandard framing/decompression: `src/common/zstd_compression.{h,cpp}`.
+- Tests are registered in `src/tests/CMakeLists.txt`; Android packaging/build is defined by `.ci/android.sh` and `.github/workflows/build.yml`.
+
+The `retroid-mali` base already includes fractional internal resolution, independent bottom-screen resolution, and opt-in shader/performance settings. The Vulkan format trait table adds storage usage to RGBA8 surfaces when supported, and shadow read/write paths bind those surfaces dynamically. Narrowing that usage requires addressing surface allocation and lifetime, not just deleting the usage flag. No new reconstruction path or Redmi-only default is present in the inspected source.
+
 ## Workstream A — GPU-load reduction with reconstruction
 
 ### Intended user-facing modes
@@ -59,9 +69,10 @@ Inspect every Vulkan image usage and shader access before changing usage flags:
 - `System::serialize()` in `src/core/core.cpp` currently performs `Shutdown(true)` followed by `Init(*m_emu_window, m_secondary_window, mem_mode, num_cores)` during archive loading, then deserializes timing, CPU, services, memory, kernel, and GPU state. It also reconnects GPU callbacks and reapplies per-program settings.
 - This means load is not merely file I/O: it reconstructs core subsystems and can trigger Android window/renderer lifecycle work. Do not remove Shutdown/Init or retain renderer/device objects without a complete dependency and lifetime analysis.
 - `System::SaveState()` in `src/core/savestate.cpp` serializes to an `ostringstream`, materializes a string, compresses it, then writes the final file synchronously.
-- The regular `SaveState()` path currently fills revision and build name in `CSTHeader`, but unlike `SaveStateBuffer()`, it does not populate `build_version`. Correct this metadata inconsistency and add regression coverage.
-- `LoadState()` currently sizes a compressed buffer from file size minus header size and decompresses before deserialization. Add robust checks for short files, invalid sizes, decompression errors, and allocation limits before allocating or mutating the running system.
-- `LoadStateBuffer()` currently warns and proceeds on revision mismatch. Reconcile this with the normal loader's compatibility policy; do not deserialize incompatible state merely because it came from a local/benchmark build.
+- The regular `SaveState()` path previously omitted `build_version`; both file and buffer headers now share one initializer.
+- File loading now checks the file/header size before subtracting or allocating, and both file and buffer loads apply a 512 MiB compressed/decompressed limit before decompression. The bounded Zstandard path rejects truncated/corrupt frames before archive deserialization.
+- Buffer loading now uses the same title/build compatibility check as file loading while continuing to allow a revision mismatch for the same build version.
+- File saves now flush a temporary file and replace the destination only after the expected output size is present, preserving the prior slot on failures before replacement.
 
 ### Save path
 

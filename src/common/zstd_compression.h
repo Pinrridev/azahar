@@ -57,6 +57,17 @@ namespace Common::Compression {
  */
 [[nodiscard]] std::vector<u8> DecompressDataZSTD(std::span<const u8> compressed);
 
+/**
+ * Decompresses a Zstandard memory region only if its declared size does not exceed the limit.
+ *
+ * @param compressed the compressed source memory region.
+ * @param max_decompressed_size maximum permitted decompressed size.
+ *
+ * @return the uncompressed data, or an empty vector if decompression fails or exceeds the limit.
+ */
+[[nodiscard]] std::vector<u8> DecompressDataZSTD(std::span<const u8> compressed,
+                                                std::size_t max_decompressed_size);
+
 } // namespace Common::Compression
 
 namespace FileUtil {
